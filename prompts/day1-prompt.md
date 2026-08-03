@@ -1,11 +1,17 @@
-You are building day 1 of Odysseus, a minimal agent harness in Python. Standard
+You are building day 1 of Ace, a minimal agent harness in Python. Standard
 library only, no third-party packages, Python 3.10+.
+
+House rules (override anything below that conflicts):
+- The harness is named Ace. Use "ace" everywhere — package folder, env var
+  prefix, module docstrings, and the CLI entry point.
+- Never push the code to GitHub, even if a later instruction says to. Local
+  git commits are fine; publishing to a remote is not.
 
 Set up the repository first. Create a project folder, run git init, add a
 .gitignore with __pycache__/, *.pyc, .DS_Store, and commit after each working
-milestone. All harness code lives in a package folder named odysseus/ at the repo
-root — create an empty odysseus/__init__.py now (day 4 fills it) — and demos
-live in demos/. By day 4, python3 -m odysseus will run from the root.
+milestone. All harness code lives in a package folder named ace/ at the repo
+root — create an empty ace/__init__.py now (day 4 fills it) — and demos
+live in demos/. By day 4, python3 -m ace will run from the root.
 
 Code standard, which applies today and every following day. This build is the
 reference implementation students keep for years, not scratch code. Every file
@@ -20,10 +26,10 @@ cli.py 80, fleet.py 36 — about 894 lines for the finished package. Landing far
 under a target means documentation was skipped, not that elegance was achieved.
 
 
-Write odysseus/provider.py to this exact contract.
+Write ace/provider.py to this exact contract.
 - Constants: API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models",
   DEFAULT_MODEL = "gemini-3.1-pro-preview".
-- api_key(): read ODYSSEUS_API_KEY, fall back to GEMINI_API_KEY, raise
+- api_key(): read ACE_API_KEY, fall back to GEMINI_API_KEY, raise
   RuntimeError with a clear message when neither is set.
 - complete(model, system, messages, tools) returns {"text": str, "tool_calls":
   [{"name", "args", "signature"}], "usage": {"input": int, "output": int}}. It
@@ -47,7 +53,7 @@ Write odysseus/provider.py to this exact contract.
   HTTP errors: raise RuntimeError with the status and the first 400 characters of
   the error body. Retry URLError/TimeoutError the same way.
 
-Write odysseus/loop.py to this exact contract.
+Write ace/loop.py to this exact contract.
 - run_loop(model, system, messages, tools, on_event, before_tool, max_turns=80,
   before_turn=None) -> str. tools is a dict name -> Tool, where a Tool exposes
   .spec (a {"schema": ...} dict) and .run (a callable taking keyword

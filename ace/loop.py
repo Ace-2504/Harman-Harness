@@ -69,4 +69,7 @@ def run_loop(model, system, messages, tools, on_event, before_tool,
         "text": reply["text"],
         "tool_calls": reply["tool_calls"],
     })
+    # The wrap-up is still a model reply: emit it so cost instrumentation
+    # counts its tokens instead of silently dropping the final turn.
+    on_event("assistant", reply)
     return reply["text"]

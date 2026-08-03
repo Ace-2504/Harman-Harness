@@ -4,8 +4,7 @@ library only, no third-party packages, Python 3.10+.
 House rules (override anything below that conflicts):
 - The harness is named Ace. Use "ace" everywhere — package folder, env var
   prefix, module docstrings, and the CLI entry point.
-- Never push the code to GitHub, even if a later instruction says to. Local
-  git commits are fine; publishing to a remote is not.
+- Push the code to GitHub as a private repository.
 
 Set up the repository first. Create a project folder, run git init, add a
 .gitignore with __pycache__/, *.pyc, .DS_Store, and commit after each working

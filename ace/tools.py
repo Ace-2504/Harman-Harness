@@ -4,7 +4,8 @@ Concept: a Tool is the smallest thing the loop can run — a name, a schema the
 provider understands, and a callable. The @tool decorator builds that schema
 from a plain function's signature so tool authors write ordinary Python and
 never hand-maintain JSON. core_tools gives the agent a real, sandboxed hand:
-read, write, edit, run, list, and grep, all confined to one working directory.
+read, write, edit, run, list, grep, and outline, all confined to one working
+directory. (file_outline is day 2's assignment-2 addition — the seventh tool.)
 
 Design rules:
 - Every parameter is string-typed on purpose. Models emit strings reliably; a
@@ -17,6 +18,7 @@ Design rules:
   model can read and recover from. Only a true sandbox breach raises.
 """
 
+import ast
 import fnmatch
 import os
 import re
@@ -27,6 +29,63 @@ import inspect
 
 # Directories never worth walking into.
 IGNORE = {".git", "node_modules", "__pycache__", ".venv"}
+
+# Extensions file_outline knows how to skeletonize.
+OUTLINE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+                ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
+
+
+def _py_signature(fn):
+    """Render a Python function's parameter names, including *args/**kwargs."""
+    a = fn.args
+    names = [p.arg for p in a.posonlyargs + a.args]
+    if a.vararg:
+        names.append("*" + a.vararg.arg)
+    names += [p.arg for p in a.kwonlyargs]
+    if a.kwarg:
+        names.append("**" + a.kwarg.arg)
+    return ", ".join(names)
+
+
+def _py_outline(source):
+    """Outline a Python source string exactly, via the AST (nesting preserved)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as e:
+        return [f"L{e.lineno or 1}\t# could not parse: {e.msg}"]
+    out = []
+
+    def walk(node, depth):
+        for child in getattr(node, "body", []):
+            pad = "  " * depth
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out.append(f"L{child.lineno}\t{pad}def {child.name}({_py_signature(child)})")
+                walk(child, depth + 1)
+            elif isinstance(child, ast.ClassDef):
+                out.append(f"L{child.lineno}\t{pad}class {child.name}")
+                walk(child, depth + 1)
+
+    walk(tree, 0)
+    return out
+
+
+# Declaration shapes for brace languages (JS/TS/C-family). Heuristic on purpose:
+# we report the trimmed declaration line rather than reconstruct a signature.
+_BRACE_DECLS = [
+    re.compile(r"^\s*(export\s+)?(default\s+)?(abstract\s+)?class\s+\w+"),
+    re.compile(r"^\s*(export\s+)?(default\s+)?(async\s+)?function\s*\*?\s*\w+"),
+    re.compile(r"^\s*(export\s+)?(default\s+)?const\s+\w+\s*=\s*(async\s*)?(\([^)]*\)|\w+)\s*=>"),
+    re.compile(r"^\s*(template\s*<[^>]*>\s*)?(struct)\s+\w+"),
+]
+
+
+def _brace_outline(source):
+    """Outline a JS/TS/C-family source string heuristically, line by line."""
+    out = []
+    for i, line in enumerate(source.splitlines(), 1):
+        if any(rx.match(line) for rx in _BRACE_DECLS):
+            out.append(f"L{i}\t{line.strip()[:100]}")
+    return out
 
 
 @dataclass
@@ -65,7 +124,7 @@ def tool(description, **params):
 
 
 def core_tools(workdir):
-    """Return the six filesystem/shell tools, all confined to workdir."""
+    """Return the seven filesystem/shell tools, all confined to workdir."""
     root = os.path.realpath(workdir)
 
     def resolve(path):
@@ -166,4 +225,25 @@ def core_tools(workdir):
                     continue
         return "\n".join(hits)
 
-    return [read_file, write_file, edit_file, bash, list_files, grep]
+    @tool("Outline a source file's structure: its class and function definitions "
+          "with line numbers, without the full body. Use this to map an unfamiliar "
+          "file cheaply, then read_file only the parts you need.",
+          path="source file path relative to the working directory "
+               "(e.g. tokenizer.py or web/lib/bpe.ts)")
+    def file_outline(path):
+        full = resolve(path)
+        # Each error names the next action, not just the failure.
+        if not os.path.isfile(full):
+            return f"ERROR: no file at {path} — call list_files to find the exact relative path, then retry"
+        ext = os.path.splitext(full)[1].lower()
+        if ext not in OUTLINE_EXTS:
+            return (f"ERROR: file_outline only handles source files "
+                    f"(.py, .ts, .tsx, .js, .mjs, .c, .cpp, .h) — use read_file for {path}")
+        with open(full, encoding="utf-8", errors="replace") as f:
+            source = f.read()
+        defs = _py_outline(source) if ext == ".py" else _brace_outline(source)
+        if not defs:
+            return f"(no definitions found in {path})"
+        return f"{path} ({source.count(chr(10)) + 1} lines):\n" + "\n".join(defs)
+
+    return [read_file, write_file, edit_file, bash, list_files, grep, file_outline]

@@ -16,7 +16,8 @@ Design rules:
 import re
 
 # Read-only tools are always safe to run: they observe, they never change state.
-READ_TOOLS = {"read_file", "list_files", "grep"}
+# file_outline (day 2 assignment 2) only reads and skeletonizes source files.
+READ_TOOLS = {"read_file", "list_files", "grep", "file_outline"}
 
 # Shell commands matching any of these are blocked in every mode.
 DENY_PATTERNS = [
@@ -27,6 +28,11 @@ DENY_PATTERNS = [
     r"\bcurl\b[^|]*\|\s*sh\b",                       # curl ... | sh (pipe to shell)
     r"\bgit\s+push\b[^\n]*--force",                  # force-push history rewrite
     r">\s*/dev/sd",                                  # redirect onto a raw disk device
+    # This environment's real danger: overwriting a trained model on the Hugging
+    # Face Hub. Block the CLI uploads and the Python push paths (as run via -c).
+    r"\b(huggingface-cli|hf)\s+upload\b",            # huggingface-cli/hf upload <repo>
+    r"\.push_to_hub\s*\(",                           # model/tokenizer.push_to_hub(...)
+    r"\bupload_folder\s*\(",                          # HfApi().upload_folder(...)
 ]
 
 

@@ -20,9 +20,14 @@ CHARS_PER_TOKEN = 4
 KEEP_RECENT = 6
 CLIP = 500  # per-message character clip when rendering the old transcript
 
+# Day-3 assignment 3 finding: the original instruction let the summary collapse
+# read-backs into an unverified "verified" claim, dropping the concrete evidence.
+# The clause on verification results is the fix that keeps that detail.
 _SYSTEM = ("You compress agent transcripts. Preserve: the original task, every "
            "file created or edited and its purpose, key decisions, unresolved "
-           "errors, and what remains to be done. Be dense and factual.")
+           "errors, the concrete result of any verification step (exact line "
+           "counts, values, or command output — not merely that it was checked), "
+           "and what remains to be done. Be dense and factual.")
 
 
 def estimate_tokens(messages):

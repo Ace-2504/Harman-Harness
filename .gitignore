@@ -3,3 +3,13 @@ __pycache__/
 .DS_Store
 .env.local
 .claude/
+
+# local-only files (not tracked)
+RUNS.md
+file_outline_contract.md
+deliverables/
+onboarding/
+tests/
+demos/day2_cost.py
+demos/day2_onboard.py
+demos/day3_assignment3.py

@@ -15,6 +15,7 @@ import os
 import sys
 
 MEMORY_FILE = "ACE.md"
+AGENTS_FILE = "AGENTS.md"
 
 BASE_PROMPT = (
     "You are Ace, a small sharp coding agent working inside one directory with "
@@ -25,12 +26,35 @@ BASE_PROMPT = (
 )
 
 
+def _find_agents_file(workdir):
+    """Walk up from workdir to the filesystem root looking for AGENTS.md.
+
+    Production harnesses (and pi) honor an AGENTS.md placed anywhere above the
+    working directory, so a repo-root file governs work done in a subfolder.
+    """
+    current = os.path.realpath(workdir)
+    while True:
+        candidate = os.path.join(current, AGENTS_FILE)
+        if os.path.isfile(candidate):
+            return candidate
+        parent = os.path.dirname(current)
+        if parent == current:  # reached the filesystem root
+            return None
+        current = parent
+
+
 def build_system_prompt(workdir, extra=""):
-    """Assemble the system prompt: base + environment + project memory + extra."""
+    """Assemble the system prompt: base + environment + AGENTS.md + memory + extra."""
     parts = [
         BASE_PROMPT,
         f"Platform: {sys.platform}. Working directory: {os.path.realpath(workdir)}",
     ]
+    # AGENTS.md rides in the same way ACE.md does, but is searched up the tree.
+    agents_path = _find_agents_file(workdir)
+    if agents_path:
+        with open(agents_path, encoding="utf-8") as f:
+            parts.append(f"Agent instructions ({AGENTS_FILE} at "
+                         f"{os.path.dirname(agents_path)}):\n" + f.read())
     memory_path = os.path.join(workdir, MEMORY_FILE)
     if os.path.exists(memory_path):
         with open(memory_path, encoding="utf-8") as f:

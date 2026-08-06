@@ -67,6 +67,11 @@ def main():
 
     print(f"Ace REPL - workdir={workdir}  mode={mode}")
     print("Type a task and press Enter. 'exit' or Ctrl-D to quit.\n")
+    # One persistent conversation: history accumulates across turns so the agent
+    # remembers earlier prompts, answers, and tool results (before_turn compacts
+    # it when it grows). Rebuilding this list each turn is what made the old REPL
+    # forget everything the moment a prompt finished.
+    messages = []
     while True:
         try:
             task = input("you> ").strip()
@@ -74,9 +79,11 @@ def main():
             break
         if task in ("exit", "quit", ""):
             break
-        # Rebuild the prompt each turn so new ACE.md notes and skills are picked up.
+        messages.append({"role": "user", "text": task})
+        # Rebuild only the system prompt each turn so new ACE.md notes and skills
+        # are picked up; the conversation itself carries over.
         system = memory.build_system_prompt(workdir, extra=skills.catalog_prompt(workdir))
-        final = run_loop(provider.DEFAULT_MODEL, system, [{"role": "user", "text": task}],
+        final = run_loop(provider.DEFAULT_MODEL, system, messages,
                          tools, on_event, policy.check, before_turn=before_turn)
         print(f"\nace> {final}\n")
 

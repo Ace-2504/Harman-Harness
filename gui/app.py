@@ -175,6 +175,34 @@ class ToolCard(QtWidgets.QFrame):
         self._retitle("" if expand else f"  ({len(text)} chars)")
 
 
+class SuggestionCard(QtWidgets.QFrame):
+    """A clickable starter-prompt card. A QFrame (not a QPushButton) so its height
+    tracks the two-line layout — a button ignores an internal layout's size hint
+    and squeezes the labels onto one clipped row."""
+
+    clicked = QtCore.Signal()
+
+    def __init__(self, title, preview):
+        super().__init__()
+        self.setProperty("class", "suggest")
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        lay.setSpacing(2)
+        t = QtWidgets.QLabel(title)
+        t.setProperty("class", "suggestTitle")
+        s = QtWidgets.QLabel(preview)
+        s.setProperty("class", "suggestSub")
+        s.setWordWrap(True)
+        lay.addWidget(t)
+        lay.addWidget(s)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == QtCore.Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -481,27 +509,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.threads.clearSelection()
 
     def _suggestion_card(self, item):
-        """A clickable two-line starter-prompt card (a button with a laid-out body)."""
-        btn = QtWidgets.QPushButton()
-        btn.setProperty("class", "suggest")
-        btn.setCursor(QtCore.Qt.PointingHandCursor)
-        btn.setFixedWidth(460)
-        lay = QtWidgets.QVBoxLayout(btn)
-        lay.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
-        lay.setSpacing(2)
-        title = QtWidgets.QLabel(item["title"])
-        title.setProperty("class", "suggestTitle")
+        """A clickable two-line starter-prompt card."""
         preview = item["prompt"]
-        preview = preview if len(preview) <= 96 else preview[:95] + "…"
-        sub = QtWidgets.QLabel(preview)
-        sub.setProperty("class", "suggestSub")
-        sub.setWordWrap(True)
-        for lbl in (title, sub):
-            lbl.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)  # clicks pass to the button
-        lay.addWidget(title)
-        lay.addWidget(sub)
-        btn.clicked.connect(lambda _=False, p=item["prompt"]: self._use_suggestion(p))
-        return btn
+        preview = preview if len(preview) <= 92 else preview[:91] + "…"
+        card = SuggestionCard(item["title"], preview)
+        card.setFixedWidth(460)
+        card.clicked.connect(lambda p=item["prompt"]: self._use_suggestion(p))
+        return card
 
     def _use_suggestion(self, prompt):
         self.prompt.setPlainText(prompt)

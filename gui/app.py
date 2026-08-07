@@ -19,7 +19,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ace import context
 from . import config, icons, store
-from .theme import THEMES, SPACE, RADIUS, MONO, MOTION, gauge_color, qss
+from .theme import THEMES, SPACE, RADIUS, MOTION, gauge_color, qss
 from .worker import AgentWorker
 
 CONTENT_W = 720
@@ -141,7 +141,10 @@ class ToolCard(QtWidgets.QFrame):
         v.addWidget(self.head)
         self.body = wrap_label("", CONTENT_W - 28)
         self.body.setProperty("class", "mono")
-        self.body.setFont(QtGui.QFont(MONO, config.FONT_SIZE - 1))
+        mono = QtGui.QFont()
+        mono.setFamilies(config.MONO_FAMILIES)
+        mono.setPointSize(config.FONT_SIZE - 1)
+        self.body.setFont(mono)
         self.body.hide()
         v.addWidget(self.body)
 
@@ -200,10 +203,28 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.setWindowTitle(config.BRAND)
         self.resize(1180, 800)
+        self._apply_app_font()
         self._build_ui()
         self.apply_theme()
         self.refresh_threads()
         self._show_greeting()
+
+    def _apply_app_font(self):
+        """Install the crafted UI font stack app-wide (menus, native widgets too).
+
+        QFont resolves setFamilies in order, so the first installed face wins and
+        the rest are graceful fallbacks. Antialias + kerning are what make a UI
+        face read as 'designed' rather than default.
+        """
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            return
+        f = QtGui.QFont()
+        f.setFamilies(config.UI_FAMILIES)
+        f.setPointSize(config.FONT_SIZE)
+        f.setStyleStrategy(QtGui.QFont.PreferAntialias)
+        f.setKerning(True)
+        app.setFont(f)
 
     # ---------- settings ----------
     def _load_settings(self):
@@ -284,14 +305,25 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stack = QtWidgets.QStackedWidget()
         greet = QtWidgets.QWidget()
         gv = QtWidgets.QVBoxLayout(greet)
-        gv.addStretch(1)
+        gv.setContentsMargins(SPACE["xl"], SPACE["xl"], SPACE["xl"], SPACE["xl"])
+        gv.addStretch(3)
         t = QtWidgets.QLabel(config.GREETING_TITLE, objectName="GreetTitle")
         t.setAlignment(QtCore.Qt.AlignCenter)
         s = QtWidgets.QLabel(config.GREETING_SUB, objectName="GreetSub")
         s.setAlignment(QtCore.Qt.AlignCenter)
         gv.addWidget(t)
         gv.addWidget(s)
-        gv.addStretch(2)
+        gv.addSpacing(SPACE["xl"])
+        # Starter prompts: click to load one into the composer (teaches by example).
+        for item in config.SUGGESTIONS:
+            gv.addWidget(self._suggestion_card(item), 0, QtCore.Qt.AlignHCenter)
+        # A 'Continue' row, populated from the most recent thread in _show_greeting.
+        self.resume_row = QtWidgets.QWidget()
+        rr = QtWidgets.QHBoxLayout(self.resume_row)
+        rr.setContentsMargins(0, SPACE["sm"], 0, 0)
+        rr.setAlignment(QtCore.Qt.AlignHCenter)
+        gv.addWidget(self.resume_row, 0, QtCore.Qt.AlignHCenter)
+        gv.addStretch(4)
         self.stack.addWidget(greet)
         self.chat = QtWidgets.QScrollArea(objectName="Chat")
         self.chat.setWidgetResizable(True)
@@ -317,8 +349,8 @@ class MainWindow(QtWidgets.QMainWindow):
         bv = QtWidgets.QVBoxLayout(box)
         bv.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         self.prompt = _PromptEdit(objectName="Prompt")
-        self.prompt.setPlaceholderText("Ask Ace to build, fix, or explain…  (Ctrl+Enter to send)")
-        self.prompt.setFixedHeight(70)
+        self.prompt.setPlaceholderText("Ask Ace to build, fix, or explain…  "
+                                       "(Enter to send · Shift+Enter for a new line)")
         self.prompt.submitted.connect(self.send)
         bv.addWidget(self.prompt)
         wv.addWidget(box)
@@ -340,7 +372,8 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.perm_btn)
         row.addWidget(self.auto_btn)
         row.addStretch(1)
-        self.model_btn = QtWidgets.QPushButton(self.model)
+        self.model_btn = QtWidgets.QPushButton(config.model_label(self.model))
+        self.model_btn.setToolTip(self.model)  # full id on hover
         self.model_btn.setProperty("class", "pill")
         self.model_btn.clicked.connect(self._model_menu)
         row.addWidget(self.model_btn)
@@ -447,9 +480,55 @@ class MainWindow(QtWidgets.QMainWindow):
         self.gauge.set_fraction(0.0)
         self.threads.clearSelection()
 
+    def _suggestion_card(self, item):
+        """A clickable two-line starter-prompt card (a button with a laid-out body)."""
+        btn = QtWidgets.QPushButton()
+        btn.setProperty("class", "suggest")
+        btn.setCursor(QtCore.Qt.PointingHandCursor)
+        btn.setFixedWidth(460)
+        lay = QtWidgets.QVBoxLayout(btn)
+        lay.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        lay.setSpacing(2)
+        title = QtWidgets.QLabel(item["title"])
+        title.setProperty("class", "suggestTitle")
+        preview = item["prompt"]
+        preview = preview if len(preview) <= 96 else preview[:95] + "…"
+        sub = QtWidgets.QLabel(preview)
+        sub.setProperty("class", "suggestSub")
+        sub.setWordWrap(True)
+        for lbl in (title, sub):
+            lbl.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)  # clicks pass to the button
+        lay.addWidget(title)
+        lay.addWidget(sub)
+        btn.clicked.connect(lambda _=False, p=item["prompt"]: self._use_suggestion(p))
+        return btn
+
+    def _use_suggestion(self, prompt):
+        self.prompt.setPlainText(prompt)
+        cur = self.prompt.textCursor()
+        cur.movePosition(QtGui.QTextCursor.End)
+        self.prompt.setTextCursor(cur)
+        self.prompt.setFocus()
+
     def _show_greeting(self):
         self.stack.setCurrentIndex(0)
         self.title.setText("")
+        # Rebuild the 'Continue' row from the latest thread (may have changed).
+        rr = self.resume_row.layout()
+        while rr.count():
+            w = rr.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        recent = store.recent_threads(1)
+        if recent:
+            th = recent[0]
+            btn = QtWidgets.QPushButton("  Continue “%s”" % th["title"])
+            btn.setProperty("class", "pill")
+            btn.setCursor(QtCore.Qt.PointingHandCursor)
+            btn.setIcon(icons.icon("spark", THEMES[self.theme_name]["accent"], 14))
+            btn.clicked.connect(lambda _=False, tid=th["id"]: self.load_thread(tid))
+            rr.addWidget(btn)
+        self.resume_row.setVisible(bool(recent))
 
     # ---------- chat rendering ----------
     def _clear_chat(self):
@@ -508,13 +587,14 @@ class MainWindow(QtWidgets.QMainWindow):
     def _model_menu(self):
         menu = QtWidgets.QMenu(self)
         for m in config.MODELS:
-            act = menu.addAction(("● " if m == self.model else "   ") + m)
+            act = menu.addAction(("●  " if m == self.model else "    ") + config.model_label(m))
             act.triggered.connect(lambda _=False, name=m: self._set_model(name))
         menu.exec(self.model_btn.mapToGlobal(QtCore.QPoint(0, -len(config.MODELS) * 28)))
 
     def _set_model(self, name):
         self.model = name
-        self.model_btn.setText(name)
+        self.model_btn.setText(config.model_label(name))
+        self.model_btn.setToolTip(name)
         self._save_settings()
 
     def _account_menu(self):
@@ -683,12 +763,37 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
 class _PromptEdit(QtWidgets.QTextEdit):
+    """The composer: Enter sends, Shift+Enter is a newline, and it grows with the
+    text from one line up to a cap, then scrolls — so it never dwarfs the chat."""
+
     submitted = QtCore.Signal()
+    MIN_H, MAX_H = 44, 168
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth)
+        self.setFixedHeight(self.MIN_H)
+        self.textChanged.connect(self._autosize)
+
+    def _autosize(self):
+        doc = self.document()
+        doc.setTextWidth(self.viewport().width())
+        h = int(doc.size().height()) + 2 * self.frameWidth() + 10
+        self.setFixedHeight(max(self.MIN_H, min(self.MAX_H, h)))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._autosize()
 
     def keyPressEvent(self, e):
-        if e.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and \
-                e.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier):
-            self.submitted.emit()
+        if e.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            mods = e.modifiers()
+            if mods & QtCore.Qt.ShiftModifier:
+                super().keyPressEvent(e)      # Shift+Enter -> newline
+                return
+            self.submitted.emit()             # Enter (or Ctrl/Cmd+Enter) -> send
             return
         super().keyPressEvent(e)
 

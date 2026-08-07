@@ -18,7 +18,7 @@ TYPE = {
     "display": (13, 700), "title": (4, 700), "cardtitle": (1, 600),
     "body": (0, 400), "caption": (-1, 400), "meta": (-1.5, 500),
 }
-MONO = "Consolas"  # a fixed-width family for machine output / code
+MONO = config.MONO_FAMILIES[0]  # primary mono family (full stack in config.MONO_CSS)
 MOTION = {"fast": 120, "normal": 180, "slow": 240}  # ms
 
 THEMES = {
@@ -72,10 +72,10 @@ def gauge_color(theme, fraction):
 
 def qss(t):
     """Build the application stylesheet from a palette."""
-    fam, size = config.FONT_FAMILY, config.FONT_SIZE
+    fam, size = config.FONT_CSS, config.FONT_SIZE
     s = SPACE
     return f"""
-* {{ font-family: "{fam}"; font-size: {size}pt; color: {t['text']}; }}
+* {{ font-family: {fam}; font-size: {size}pt; color: {t['text']}; }}
 QWidget#Root, QMainWindow {{ background: {t['bg']}; }}
 
 QFrame#Sidebar {{ background: {t['sidebar']}; border-right: 1px solid {t['border']}; }}
@@ -102,6 +102,15 @@ QLabel#Title {{ color: {t['text_dim']}; }}
 
 QLabel#GreetTitle {{ font-size: {size+13}pt; font-weight: 700; letter-spacing: 0.3px; }}
 QLabel#GreetSub {{ color: {t['text_dim']}; font-size: {size+2}pt; }}
+
+QPushButton.suggest {{
+    background: {t['panel']}; border: 1px solid {t['border']};
+    border-radius: {RADIUS['md']}px; text-align: left;
+}}
+QPushButton.suggest:hover {{ background: {t['panel_alt']}; border-color: {t['accent']}; }}
+QPushButton.suggest:pressed {{ background: {t['panel_alt']}; }}
+QLabel.suggestTitle {{ font-weight: 600; font-size: {size+1}pt; }}
+QLabel.suggestSub {{ color: {t['text_dim']}; font-size: {size-1}pt; }}
 
 QScrollArea#Chat, QWidget#ChatInner {{ background: {t['bg']}; border: none; }}
 QLabel.bubbleUser {{ background: {t['user_bubble']}; border-radius: {RADIUS['lg']}px; padding: {s['md']}px {s['lg']}px; }}
@@ -147,7 +156,7 @@ QPushButton.pill:focus, QPushButton.iconbtn:focus, QPushButton.seg:focus,
 QPushButton#Send:focus, QPushButton#Account:focus {{ border: 1px solid {t['accent']}; }}
 QListWidget#Threads:focus {{ outline: none; }}
 QFrame.errorCard {{ background: {t['panel']}; border: 1px solid {t['gauge_hot']}; border-radius: {RADIUS['md']}px; }}
-QLabel.mono {{ font-family: "{MONO}"; color: {t['text_dim']}; }}
+QLabel.mono {{ font-family: {config.MONO_CSS}; color: {t['text_dim']}; }}
 QPushButton#Stop {{ background: {t['panel']}; border: 1px solid {t['gauge_hot']}; color: {t['gauge_hot']}; border-radius: {RADIUS['sm']}px; padding: {s['xs']}px {s['md']}px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

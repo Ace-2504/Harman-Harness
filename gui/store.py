@@ -46,6 +46,13 @@ def get_messages(thread_id):
             "SELECT role, text FROM messages WHERE thread_id=? ORDER BY id", (thread_id,))]
 
 
+def recent_threads(limit=1):
+    """The most-recently-updated threads (for the empty-state 'Continue' row)."""
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM threads ORDER BY updated DESC LIMIT ?", (limit,))]
+
+
 def list_threads_grouped(query=""):
     """Return {workdir: [threads]} newest-first; a query matches titles OR message text."""
     with _conn() as c:

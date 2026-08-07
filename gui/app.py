@@ -1,0 +1,517 @@
+"""Ace Studio — the main window over the ace harness.
+
+Left rail (brand, New, search, threads grouped by directory, account), a top bar
+with the theme toggle, a center that greets then streams the agent's steps, and a
+prompt box (directory picker, permission/auto toggle, model switcher, context
+gauge, send). Every turn runs on a background worker so the window never freezes.
+
+Lessons carried from HARMAN and baked in from the start:
+- word-wrap labels enable heightForWidth (or the last line clips off-screen);
+- auto-scroll sticks to the bottom via the scrollbar's rangeChanged (a timer is
+  unreliable — the wrapped height isn't known yet when it fires);
+- long tool output is a collapsible card, not a wall of text.
+"""
+
+import json
+import os
+
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from ace import context
+from . import config, store
+from .theme import THEMES, SPACE, RADIUS, gauge_color, qss
+from .worker import AgentWorker
+
+CONTENT_W = 720
+
+
+def wrap_label(text, max_width):
+    """A word-wrapped label that reports its true height (heightForWidth on)."""
+    lbl = QtWidgets.QLabel(text)
+    lbl.setWordWrap(True)
+    lbl.setMaximumWidth(max_width)
+    lbl.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+    sp = lbl.sizePolicy()
+    sp.setHeightForWidth(True)
+    sp.setVerticalPolicy(QtWidgets.QSizePolicy.Minimum)
+    lbl.setSizePolicy(sp)
+    return lbl
+
+
+class ContextGauge(QtWidgets.QWidget):
+    """A donut showing how full the model's context is, band-coloured."""
+
+    def __init__(self):
+        super().__init__()
+        self._frac = 0.0
+        self._pal = THEMES["dark"]
+        self.setFixedSize(26, 26)
+        self.setToolTip("Context used")
+
+    def set_theme(self, pal):
+        self._pal = pal
+        self.update()
+
+    def set_fraction(self, f):
+        self._frac = max(0.0, min(1.0, f))
+        self.setToolTip(f"Context used: {int(self._frac * 100)}%")
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        rect = QtCore.QRectF(3, 3, self.width() - 6, self.height() - 6)
+        pen = QtGui.QPen(QtGui.QColor(self._pal["track"]), 4)
+        pen.setCapStyle(QtCore.Qt.FlatCap)
+        p.setPen(pen)
+        p.drawEllipse(rect)
+        pen = QtGui.QPen(QtGui.QColor(gauge_color(self._pal, self._frac)), 4)
+        pen.setCapStyle(QtCore.Qt.RoundCap)
+        p.setPen(pen)
+        p.drawArc(rect, 90 * 16, int(-self._frac * 360 * 16))
+        p.end()
+
+
+class ToolCard(QtWidgets.QFrame):
+    """A collapsible tool step: clickable header + foldable result body."""
+
+    def __init__(self, title):
+        super().__init__()
+        self.setProperty("class", "toolCard")
+        self.setMaximumWidth(CONTENT_W)
+        self._title = title
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        v.setSpacing(SPACE["xs"])
+        self.head = QtWidgets.QPushButton("▸ " + title)
+        self.head.setProperty("class", "toolHead")
+        self.head.setCursor(QtCore.Qt.PointingHandCursor)
+        self.head.clicked.connect(self._toggle)
+        v.addWidget(self.head)
+        self.body = wrap_label("", CONTENT_W - 28)
+        self.body.setProperty("class", "toolBody")
+        self.body.hide()
+        v.addWidget(self.body)
+
+    def _toggle(self):
+        self.body.setVisible(not self.body.isVisible())
+        self._retitle()
+
+    def _retitle(self, hint=""):
+        self.head.setText(("▾ " if self.body.isVisible() else "▸ ") + self._title + hint)
+
+    def set_result(self, text):
+        text = text if len(text) <= 6000 else text[:6000] + " …"
+        self.body.setText(text)
+        expand = len(text) <= 200 and text.count("\n") <= 2
+        self.body.setVisible(expand)
+        self._retitle("" if expand else f"  ({len(text)} chars)")
+
+
+class MainWindow(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        store.init_db()
+        self.settings = self._load_settings()
+        self.theme_name = self.settings.get("theme", "dark")
+        self.model = self.settings.get("model", config.DEFAULT_MODEL)
+        self.workdir = self.settings.get(
+            "workdir", os.path.join(os.path.expanduser("~"), "AceStudio-workspace"))
+        os.makedirs(self.workdir, exist_ok=True)
+        self.ask_permission = self.settings.get("ask_permission", True)
+
+        self.thread_id = None
+        self.messages = []
+        self.worker = None
+        self._pending = []
+        self._stick = True
+
+        self.setWindowTitle(config.BRAND)
+        self.resize(1180, 800)
+        self._build_ui()
+        self.apply_theme()
+        self.refresh_threads()
+        self._show_greeting()
+
+    # ---------- settings ----------
+    def _load_settings(self):
+        try:
+            with open(config.SETTINGS_PATH, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _save_settings(self):
+        os.makedirs(config.DATA_DIR, exist_ok=True)
+        self.settings.update({"theme": self.theme_name, "model": self.model,
+                              "workdir": self.workdir, "ask_permission": self.ask_permission})
+        with open(config.SETTINGS_PATH, "w", encoding="utf-8") as f:
+            json.dump(self.settings, f, indent=2)
+
+    # ---------- UI ----------
+    def _build_ui(self):
+        root = QtWidgets.QWidget(objectName="Root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QHBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._sidebar())
+        right = QtWidgets.QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self._topbar())
+        right.addWidget(self._center(), 1)
+        right.addWidget(self._prompt())
+        box = QtWidgets.QWidget()
+        box.setLayout(right)
+        outer.addWidget(box, 1)
+
+    def _sidebar(self):
+        bar = QtWidgets.QFrame(objectName="Sidebar")
+        bar.setFixedWidth(292)
+        v = QtWidgets.QVBoxLayout(bar)
+        v.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
+        v.setSpacing(SPACE["sm"])
+        top = QtWidgets.QHBoxLayout()
+        brand = QtWidgets.QLabel(config.BRAND, objectName="Brand")
+        new = QtWidgets.QPushButton("+ New")
+        new.setProperty("class", "pill")
+        new.clicked.connect(self.new_chat)
+        top.addWidget(brand)
+        top.addStretch(1)
+        top.addWidget(new)
+        v.addLayout(top)
+        self.search = QtWidgets.QLineEdit(objectName="Search")
+        self.search.setPlaceholderText("Search threads and messages…")
+        self.search.textChanged.connect(self.refresh_threads)
+        v.addWidget(self.search)
+        self.threads = QtWidgets.QListWidget(objectName="Threads")
+        self.threads.itemClicked.connect(self._pick_thread)
+        v.addWidget(self.threads, 1)
+        self.account = QtWidgets.QPushButton("  " + self._account())
+        self.account.setObjectName("Account")
+        self.account.clicked.connect(self._account_menu)
+        v.addWidget(self.account)
+        return bar
+
+    def _topbar(self):
+        bar = QtWidgets.QFrame(objectName="TopBar")
+        bar.setFixedHeight(46)
+        h = QtWidgets.QHBoxLayout(bar)
+        h.setContentsMargins(SPACE["lg"], SPACE["sm"], SPACE["lg"], SPACE["sm"])
+        self.title = QtWidgets.QLabel("", objectName="Title")
+        h.addWidget(self.title)
+        h.addStretch(1)
+        self.theme_btn = QtWidgets.QPushButton()
+        self.theme_btn.setProperty("class", "iconbtn")
+        self.theme_btn.clicked.connect(self.toggle_theme)
+        h.addWidget(self.theme_btn)
+        return bar
+
+    def _center(self):
+        self.stack = QtWidgets.QStackedWidget()
+        greet = QtWidgets.QWidget()
+        gv = QtWidgets.QVBoxLayout(greet)
+        gv.addStretch(1)
+        t = QtWidgets.QLabel(config.GREETING_TITLE, objectName="GreetTitle")
+        t.setAlignment(QtCore.Qt.AlignCenter)
+        s = QtWidgets.QLabel(config.GREETING_SUB, objectName="GreetSub")
+        s.setAlignment(QtCore.Qt.AlignCenter)
+        gv.addWidget(t)
+        gv.addWidget(s)
+        gv.addStretch(2)
+        self.stack.addWidget(greet)
+        self.chat = QtWidgets.QScrollArea(objectName="Chat")
+        self.chat.setWidgetResizable(True)
+        self.chat.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        inner = QtWidgets.QWidget(objectName="ChatInner")
+        self.chat_layout = QtWidgets.QVBoxLayout(inner)
+        self.chat_layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["xl"])
+        self.chat_layout.setSpacing(SPACE["md"])
+        self.chat_layout.addStretch(1)
+        self.chat.setWidget(inner)
+        sb = self.chat.verticalScrollBar()
+        sb.rangeChanged.connect(lambda _mn, mx: sb.setValue(mx) if self._stick else None)
+        sb.valueChanged.connect(lambda v: setattr(self, "_stick", v >= sb.maximum() - 8))
+        self.stack.addWidget(self.chat)
+        return self.stack
+
+    def _prompt(self):
+        wrap = QtWidgets.QWidget()
+        wv = QtWidgets.QVBoxLayout(wrap)
+        wv.setContentsMargins(SPACE["xl"], SPACE["sm"], SPACE["xl"], SPACE["lg"])
+        wv.setSpacing(SPACE["sm"])
+        box = QtWidgets.QFrame(objectName="PromptBox")
+        bv = QtWidgets.QVBoxLayout(box)
+        bv.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        self.prompt = _PromptEdit(objectName="Prompt")
+        self.prompt.setPlaceholderText("Ask Ace to build, fix, or explain…  (Ctrl+Enter to send)")
+        self.prompt.setFixedHeight(70)
+        self.prompt.submitted.connect(self.send)
+        bv.addWidget(self.prompt)
+        wv.addWidget(box)
+
+        row = QtWidgets.QHBoxLayout()
+        self.dir_btn = QtWidgets.QPushButton()
+        self.dir_btn.setProperty("class", "pill")
+        self.dir_btn.clicked.connect(self.pick_dir)
+        self._refresh_dir()
+        row.addWidget(self.dir_btn)
+        self.perm_btn = QtWidgets.QPushButton("Ask for permission")
+        self.perm_btn.setProperty("class", "seg")
+        self.perm_btn.setCheckable(True)
+        self.auto_btn = QtWidgets.QPushButton("Auto")
+        self.auto_btn.setProperty("class", "seg")
+        self.auto_btn.setCheckable(True)
+        self.perm_btn.clicked.connect(lambda: self.set_mode(True))
+        self.auto_btn.clicked.connect(lambda: self.set_mode(False))
+        row.addWidget(self.perm_btn)
+        row.addWidget(self.auto_btn)
+        row.addStretch(1)
+        self.model_btn = QtWidgets.QPushButton(self.model)
+        self.model_btn.setProperty("class", "pill")
+        self.model_btn.clicked.connect(self._model_menu)
+        row.addWidget(self.model_btn)
+        self.gauge = ContextGauge()
+        row.addWidget(self.gauge)
+        self.send_btn = QtWidgets.QPushButton("Send", objectName="Send")
+        self.send_btn.clicked.connect(self.send)
+        row.addWidget(self.send_btn)
+        wv.addLayout(row)
+        self.set_mode(self.ask_permission)
+        return wrap
+
+    # ---------- helpers ----------
+    def _account(self):
+        return self.settings.get("account", os.environ.get("USERNAME", "You"))
+
+    def _refresh_dir(self):
+        base = os.path.basename(self.workdir.rstrip("/\\")) or self.workdir
+        self.dir_btn.setText("📁 " + base)
+        self.dir_btn.setToolTip(self.workdir)
+
+    def apply_theme(self):
+        pal = THEMES[self.theme_name]
+        self.setStyleSheet(qss(pal))
+        self.theme_btn.setText("☀  Light" if self.theme_name == "dark" else "🌙  Dark")
+        self.gauge.set_theme(pal)
+
+    def toggle_theme(self):
+        self.theme_name = "light" if self.theme_name == "dark" else "dark"
+        self.apply_theme()
+        self.refresh_threads()
+        self._save_settings()
+
+    # ---------- threads ----------
+    def refresh_threads(self):
+        grouped = store.list_threads_grouped(self.search.text().strip())
+        self.threads.clear()
+        pal = THEMES[self.theme_name]
+        for workdir, rows in grouped.items():
+            head = QtWidgets.QListWidgetItem(os.path.basename(workdir.rstrip("/\\")) or workdir)
+            head.setFlags(QtCore.Qt.NoItemFlags)
+            f = head.font()
+            f.setPointSize(config.FONT_SIZE - 1)
+            head.setFont(f)
+            head.setForeground(QtGui.QColor(pal["text_dim"]))
+            self.threads.addItem(head)
+            for r in rows:
+                it = QtWidgets.QListWidgetItem("   " + r["title"])
+                it.setData(QtCore.Qt.UserRole, r["id"])
+                it.setToolTip(workdir)
+                self.threads.addItem(it)
+
+    def _pick_thread(self, item):
+        tid = item.data(QtCore.Qt.UserRole)
+        if tid is not None:
+            self.load_thread(tid)
+
+    def load_thread(self, tid):
+        self.thread_id = tid
+        self._clear_chat()
+        self.messages = []
+        for m in store.get_messages(tid):
+            if m["role"] == "user":
+                self.add_user(m["text"])
+                self.messages.append({"role": "user", "text": m["text"]})
+            elif m["role"] == "assistant":
+                self.add_assistant(m["text"])
+                self.messages.append({"role": "assistant", "text": m["text"], "tool_calls": []})
+            elif m["role"] == "tool":
+                name, _, res = m["text"].partition(": ")
+                self.add_tool(name or "tool").set_result(res)
+        self.stack.setCurrentIndex(1)
+
+    def new_chat(self):
+        self.thread_id = None
+        self.messages = []
+        self._clear_chat()
+        self._show_greeting()
+        self.gauge.set_fraction(0.0)
+        self.threads.clearSelection()
+
+    def _show_greeting(self):
+        self.stack.setCurrentIndex(0)
+        self.title.setText("")
+
+    # ---------- chat rendering ----------
+    def _clear_chat(self):
+        while self.chat_layout.count() > 1:
+            w = self.chat_layout.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+
+    def _append(self, w):
+        self._stick = True
+        self.chat_layout.insertWidget(self.chat_layout.count() - 1, w)
+
+    def add_user(self, text):
+        lbl = wrap_label(text, 520)
+        lbl.setProperty("class", "bubbleUser")
+        holder = QtWidgets.QWidget()
+        h = QtWidgets.QHBoxLayout(holder)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addStretch(1)
+        h.addWidget(lbl)
+        self._append(holder)
+
+    def add_assistant(self, text):
+        lbl = wrap_label(text, CONTENT_W)
+        lbl.setProperty("class", "assistant")
+        self._append(lbl)
+
+    def add_tool(self, title):
+        card = ToolCard(title)
+        self._append(card)
+        return card
+
+    # ---------- prompt controls ----------
+    def pick_dir(self):
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose working directory", self.workdir)
+        if d:
+            self.workdir = d
+            self._refresh_dir()
+            self._save_settings()
+
+    def set_mode(self, ask):
+        self.ask_permission = ask
+        self.perm_btn.setChecked(ask)
+        self.auto_btn.setChecked(not ask)
+        self._save_settings()
+
+    def _model_menu(self):
+        menu = QtWidgets.QMenu(self)
+        for m in config.MODELS:
+            act = menu.addAction(("● " if m == self.model else "   ") + m)
+            act.triggered.connect(lambda _=False, name=m: self._set_model(name))
+        menu.exec(self.model_btn.mapToGlobal(QtCore.QPoint(0, -len(config.MODELS) * 28)))
+
+    def _set_model(self, name):
+        self.model = name
+        self.model_btn.setText(name)
+        self._save_settings()
+
+    def _account_menu(self):
+        menu = QtWidgets.QMenu(self)
+        menu.addAction("Signed in as " + self._account()).setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Rename…").triggered.connect(self._rename)
+        menu.addAction("Toggle theme").triggered.connect(self.toggle_theme)
+        menu.addSeparator()
+        menu.addAction("Quit").triggered.connect(self.close)
+        menu.exec(self.account.mapToGlobal(QtCore.QPoint(0, -120)))
+
+    def _rename(self):
+        name, ok = QtWidgets.QInputDialog.getText(self, "Name", "Display name:", text=self._account())
+        if ok and name.strip():
+            self.settings["account"] = name.strip()
+            self.account.setText("  " + name.strip())
+            self._save_settings()
+
+    # ---------- running a turn ----------
+    def send(self):
+        text = self.prompt.toPlainText().strip()
+        if not text or self.worker is not None:
+            return
+        if self.thread_id is None:
+            title = (text[:40] + "…") if len(text) > 40 else text
+            self.thread_id = store.create_thread(title, self.workdir)
+            self.refresh_threads()
+        self.stack.setCurrentIndex(1)
+        self.title.setText(os.path.basename(self.workdir.rstrip("/\\")))
+        self.prompt.clear()
+        self.add_user(text)
+        store.add_message(self.thread_id, "user", text)
+
+        self._pending = []
+        self.send_btn.setEnabled(False)
+        self.send_btn.setText("Working…")
+        self.worker = AgentWorker(self.workdir, self.model, self.messages, text, self.ask_permission)
+        self.worker.sig_assistant.connect(self._on_assistant)
+        self.worker.sig_tool_end.connect(self._on_tool_end)
+        self.worker.sig_permission.connect(self._on_permission)
+        self.worker.sig_final.connect(lambda _t: self._finish())
+        self.worker.sig_error.connect(self._on_error)
+        self.worker.start()
+
+    def _on_assistant(self, reply):
+        if reply.get("text"):
+            self.add_assistant(reply["text"])
+            store.add_message(self.thread_id, "assistant", reply["text"])
+        usage = reply.get("usage") or {}
+        if usage.get("input"):
+            self.gauge.set_fraction(usage["input"] / config.CONTEXT_WINDOW)
+        for call in reply.get("tool_calls", []):
+            self._pending.append(self.add_tool(f"{call['name']}({_short(call['args'])})"))
+
+    def _on_tool_end(self, payload):
+        result = str(payload["result"])
+        store.add_message(self.thread_id, "tool", f"{payload['call']['name']}: {result}")
+        if self._pending:
+            self._pending.pop(0).set_result(result)
+
+    def _on_permission(self, call, reason):
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("Permission needed")
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setText(f"Ace wants to run:\n\n{call['name']}({_short(call['args'])})")
+        box.setInformativeText(reason)
+        box.setStandardButtons(QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
+        box.setDefaultButton(QtWidgets.QMessageBox.No)
+        allowed = box.exec() == QtWidgets.QMessageBox.Yes
+        if self.worker:
+            self.worker.resolve_permission(allowed)
+
+    def _on_error(self, msg):
+        card = QtWidgets.QFrame()
+        card.setProperty("class", "errorCard")
+        card.setMaximumWidth(CONTENT_W)
+        cv = QtWidgets.QVBoxLayout(card)
+        cv.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        lbl = wrap_label("⚠  " + msg, CONTENT_W - 28)
+        lbl.setStyleSheet(f"color:{THEMES[self.theme_name]['gauge_hot']};")
+        cv.addWidget(lbl)
+        self._append(card)
+        self._finish()
+
+    def _finish(self):
+        self.send_btn.setEnabled(True)
+        self.send_btn.setText("Send")
+        self.worker = None
+        self.refresh_threads()
+
+
+class _PromptEdit(QtWidgets.QTextEdit):
+    submitted = QtCore.Signal()
+
+    def keyPressEvent(self, e):
+        if e.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and \
+                e.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier):
+            self.submitted.emit()
+            return
+        super().keyPressEvent(e)
+
+
+def _short(args):
+    s = ", ".join(f"{k}={str(v)[:40]}" for k, v in (args or {}).items())
+    return s[:90]

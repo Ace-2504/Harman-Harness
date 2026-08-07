@@ -103,12 +103,12 @@ QLabel#Title {{ color: {t['text_dim']}; }}
 QLabel#GreetTitle {{ font-size: {size+13}pt; font-weight: 700; letter-spacing: 0.3px; }}
 QLabel#GreetSub {{ color: {t['text_dim']}; font-size: {size+2}pt; }}
 
-QPushButton.suggest {{
+QFrame.suggest {{
     background: {t['panel']}; border: 1px solid {t['border']};
-    border-radius: {RADIUS['md']}px; text-align: left;
+    border-radius: {RADIUS['md']}px;
 }}
-QPushButton.suggest:hover {{ background: {t['panel_alt']}; border-color: {t['accent']}; }}
-QPushButton.suggest:pressed {{ background: {t['panel_alt']}; }}
+QFrame.suggest:hover {{ background: {t['panel_alt']}; border-color: {t['accent']}; }}
+QFrame.suggest QLabel {{ background: transparent; border: none; }}
 QLabel.suggestTitle {{ font-weight: 600; font-size: {size+1}pt; }}
 QLabel.suggestSub {{ color: {t['text_dim']}; font-size: {size-1}pt; }}
 

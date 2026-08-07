@@ -182,20 +182,39 @@ class SuggestionCard(QtWidgets.QFrame):
 
     clicked = QtCore.Signal()
 
+    WIDTH = 460
+
     def __init__(self, title, preview):
         super().__init__()
         self.setProperty("class", "suggest")
         self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setAttribute(QtCore.Qt.WA_Hover, True)   # so :hover repaints the frame
+        self.setFixedWidth(self.WIDTH)
+        # Report heightForWidth so the parent reserves room for the wrapped preview
+        # (without this the card sizes to a single line and clips the 2nd row).
+        sp = self.sizePolicy()
+        sp.setHeightForWidth(True)
+        sp.setVerticalPolicy(QtWidgets.QSizePolicy.Minimum)
+        self.setSizePolicy(sp)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         lay.setSpacing(2)
         t = QtWidgets.QLabel(title)
         t.setProperty("class", "suggestTitle")
-        s = QtWidgets.QLabel(preview)
+        # wrap_label enables heightForWidth so the 2nd line isn't clipped.
+        s = wrap_label(preview, self.WIDTH - 2 * SPACE["md"])
         s.setProperty("class", "suggestSub")
-        s.setWordWrap(True)
+        s.setTextInteractionFlags(QtCore.Qt.NoTextInteraction)  # clicks reach the card
         lay.addWidget(t)
         lay.addWidget(s)
+
+    def showEvent(self, e):
+        # Fix the card's height to fit the wrapped preview once real (stylesheet)
+        # fonts are resolved. The parent centers each card with an alignment flag,
+        # and box layouts give aligned items their single-line sizeHint — so the
+        # card must claim its own two-line height rather than rely on the parent.
+        super().showEvent(e)
+        self.setFixedHeight(self.heightForWidth(self.WIDTH))
 
     def mouseReleaseEvent(self, e):
         if e.button() == QtCore.Qt.LeftButton and self.rect().contains(e.position().toPoint()):
@@ -513,7 +532,6 @@ class MainWindow(QtWidgets.QMainWindow):
         preview = item["prompt"]
         preview = preview if len(preview) <= 92 else preview[:91] + "…"
         card = SuggestionCard(item["title"], preview)
-        card.setFixedWidth(460)
         card.clicked.connect(lambda p=item["prompt"]: self._use_suggestion(p))
         return card
 

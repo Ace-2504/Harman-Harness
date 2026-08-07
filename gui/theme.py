@@ -12,6 +12,15 @@ from . import config
 SPACE = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
 RADIUS = {"sm": 8, "md": 12, "lg": 16, "pill": 999}
 
+# Type scale: named roles as (pt-delta-from-base, weight). Widgets use these
+# instead of raw font sizes.
+TYPE = {
+    "display": (13, 700), "title": (4, 700), "cardtitle": (1, 600),
+    "body": (0, 400), "caption": (-1, 400), "meta": (-1.5, 500),
+}
+MONO = "Consolas"  # a fixed-width family for machine output / code
+MOTION = {"fast": 120, "normal": 180, "slow": 240}  # ms
+
 THEMES = {
     "dark": {
         "bg":         "#151119",   # deep plum-charcoal
@@ -22,7 +31,8 @@ THEMES = {
         "text":       "#F1EAF4",
         "text_dim":   "#A498B0",
         "accent":     "#FF7A59",   # coral (primary)
-        "accent_2":   "#FFB454",   # amber (gradient companion)
+        "accent_2":   "#FFB454",   # amber (rare secondary only)
+        "accent_hi":  "#FF6A45",   # coral hover/pressed
         "on_accent":  "#1A0E0A",
         "user_bubble":"#33263F",
         "gauge_safe": "#5BD6A0",   # 0-50%  (mint)
@@ -40,6 +50,7 @@ THEMES = {
         "text_dim":   "#6E6373",
         "accent":     "#E8613C",   # deeper coral for contrast on cream
         "accent_2":   "#DE9327",
+        "accent_hi":  "#D8542F",
         "on_accent":  "#FFFFFF",
         "user_bubble":"#FCE7DD",
         "gauge_safe": "#2FA97B",
@@ -120,11 +131,19 @@ QPushButton.seg {{ background: {t['panel']}; border: 1px solid {t['border']}; pa
 QPushButton.seg:checked {{ background: {t['accent']}; color: {t['on_accent']}; border-color: {t['accent']}; }}
 
 QPushButton#Send {{
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {t['accent']}, stop:1 {t['accent_2']});
-    color: {t['on_accent']}; border: none; border-radius: {RADIUS['sm']}px;
-    padding: {s['sm']}px {s['lg']}px; font-weight: 700;
+    background: {t['accent']}; color: {t['on_accent']}; border: none;
+    border-radius: {RADIUS['sm']}px; padding: {s['sm']}px {s['lg']}px; font-weight: 700;
 }}
+QPushButton#Send:hover {{ background: {t['accent_hi']}; }}
 QPushButton#Send:disabled {{ background: {t['border']}; color: {t['text_dim']}; }}
+
+/* Focus: a single visible accent ring on every interactive control */
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus,
+QPushButton.pill:focus, QPushButton.iconbtn:focus, QPushButton.seg:focus,
+QPushButton#Send:focus, QPushButton#Account:focus {{ border: 1px solid {t['accent']}; }}
+QListWidget#Threads:focus {{ outline: none; }}
+QFrame.errorCard {{ background: {t['panel']}; border: 1px solid {t['gauge_hot']}; border-radius: {RADIUS['md']}px; }}
+QLabel.mono {{ font-family: "{MONO}"; color: {t['text_dim']}; }}
 QPushButton#Stop {{ background: {t['panel']}; border: 1px solid {t['gauge_hot']}; color: {t['gauge_hot']}; border-radius: {RADIUS['sm']}px; padding: {s['xs']}px {s['md']}px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

@@ -18,8 +18,8 @@ import os
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ace import context
-from . import config, store
-from .theme import THEMES, SPACE, RADIUS, gauge_color, qss
+from . import config, icons, store
+from .theme import THEMES, SPACE, RADIUS, MONO, MOTION, gauge_color, qss
 from .worker import AgentWorker
 
 CONTENT_W = 720
@@ -105,21 +105,24 @@ class ContextGauge(QtWidgets.QWidget):
 class ToolCard(QtWidgets.QFrame):
     """A collapsible tool step: clickable header + foldable result body."""
 
-    def __init__(self, title):
+    def __init__(self, title, accent):
         super().__init__()
         self.setProperty("class", "toolCard")
         self.setMaximumWidth(CONTENT_W)
         self._title = title
+        self._accent = accent
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         v.setSpacing(SPACE["xs"])
-        self.head = QtWidgets.QPushButton("▸ " + title)
+        self.head = QtWidgets.QPushButton(title)
         self.head.setProperty("class", "toolHead")
         self.head.setCursor(QtCore.Qt.PointingHandCursor)
+        self.head.setIcon(icons.icon("chev_r", accent, 14))
         self.head.clicked.connect(self._toggle)
         v.addWidget(self.head)
         self.body = wrap_label("", CONTENT_W - 28)
-        self.body.setProperty("class", "toolBody")
+        self.body.setProperty("class", "mono")
+        self.body.setFont(QtGui.QFont(MONO, config.FONT_SIZE - 1))
         self.body.hide()
         v.addWidget(self.body)
 
@@ -128,7 +131,9 @@ class ToolCard(QtWidgets.QFrame):
         self._retitle()
 
     def _retitle(self, hint=""):
-        self.head.setText(("▾ " if self.body.isVisible() else "▸ ") + self._title + hint)
+        shown = self.body.isVisible()
+        self.head.setIcon(icons.icon("chev_d" if shown else "chev_r", self._accent, 14))
+        self.head.setText(self._title + hint)
 
     def set_result(self, text):
         text = text if len(text) <= 6000 else text[:6000] + " …"
@@ -155,6 +160,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker = None
         self._pending = []
         self._stick = True
+        self._stream_label = None
+        self._last_task = None
+        self._anims = []
 
         self.setWindowTitle(config.BRAND)
         self.resize(1180, 800)
@@ -204,12 +212,12 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setSpacing(SPACE["sm"])
         top = QtWidgets.QHBoxLayout()
         brand = QtWidgets.QLabel(config.BRAND, objectName="Brand")
-        new = QtWidgets.QPushButton("+ New")
-        new.setProperty("class", "pill")
-        new.clicked.connect(self.new_chat)
+        self.new_btn = QtWidgets.QPushButton(" New")
+        self.new_btn.setProperty("class", "pill")
+        self.new_btn.clicked.connect(self.new_chat)
         top.addWidget(brand)
         top.addStretch(1)
-        top.addWidget(new)
+        top.addWidget(self.new_btn)
         v.addLayout(top)
         self.search = QtWidgets.QLineEdit(objectName="Search")
         self.search.setPlaceholderText("Search threads and messages…")
@@ -304,6 +312,10 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.model_btn)
         self.gauge = ContextGauge()
         row.addWidget(self.gauge)
+        self.stop_btn = QtWidgets.QPushButton(" Stop", objectName="Stop")
+        self.stop_btn.clicked.connect(self.stop)
+        self.stop_btn.hide()
+        row.addWidget(self.stop_btn)
         self.send_btn = QtWidgets.QPushButton("Send", objectName="Send")
         self.send_btn.clicked.connect(self.send)
         row.addWidget(self.send_btn)
@@ -317,14 +329,32 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _refresh_dir(self):
         base = os.path.basename(self.workdir.rstrip("/\\")) or self.workdir
-        self.dir_btn.setText("📁 " + base)
+        self.dir_btn.setText("  " + base)
+        self.dir_btn.setIcon(icons.icon("folder", THEMES[self.theme_name]["text_dim"], 16))
         self.dir_btn.setToolTip(self.workdir)
 
     def apply_theme(self):
         pal = THEMES[self.theme_name]
         self.setStyleSheet(qss(pal))
-        self.theme_btn.setText("☀  Light" if self.theme_name == "dark" else "🌙  Dark")
         self.gauge.set_theme(pal)
+        self._apply_icons(pal)
+        self._refresh_dir()
+
+    def _apply_icons(self, pal):
+        """Set every button's drawn icon in the current theme colour (no emoji)."""
+        tx, dim, acc = pal["text"], pal["text_dim"], pal["accent"]
+        dark = self.theme_name == "dark"
+        self.theme_btn.setIcon(icons.icon("sun" if dark else "moon", tx, 16))
+        self.theme_btn.setText("")
+        self.theme_btn.setToolTip("Switch to " + ("light" if dark else "dark") + " theme")
+        self.new_btn.setIcon(icons.icon("plus", tx, 15))
+        self.account.setIcon(icons.icon("dot", acc, 12))
+        self.send_btn.setIcon(icons.icon("send", pal["on_accent"], 16))
+        self.stop_btn.setIcon(icons.icon("stop", pal["gauge_hot"], 15))
+        if getattr(self, "_search_action", None):
+            self.search.removeAction(self._search_action)
+        self._search_action = self.search.addAction(
+            icons.icon("search", dim, 16), QtWidgets.QLineEdit.LeadingPosition)
 
     def toggle_theme(self):
         self.theme_name = "light" if self.theme_name == "dark" else "dark"
@@ -394,6 +424,17 @@ class MainWindow(QtWidgets.QMainWindow):
     def _append(self, w):
         self._stick = True
         self.chat_layout.insertWidget(self.chat_layout.count() - 1, w)
+        # Subtle, consistent reveal: fade the new item in, then drop the effect.
+        eff = QtWidgets.QGraphicsOpacityEffect(w)
+        w.setGraphicsEffect(eff)
+        anim = QtCore.QPropertyAnimation(eff, b"opacity")
+        anim.setDuration(MOTION["normal"])
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QtCore.QEasingCurve.OutCubic)
+        anim.finished.connect(lambda ww=w: ww.setGraphicsEffect(None))
+        anim.start()
+        self._anims = (self._anims + [anim])[-24:]
 
     def add_user(self, text):
         lbl = wrap_label(text, 520)
@@ -409,7 +450,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._append(MarkdownView(text, CONTENT_W))
 
     def add_tool(self, title):
-        card = ToolCard(title)
+        card = ToolCard(title, THEMES[self.theme_name]["accent"])
         self._append(card)
         return card
 
@@ -470,19 +511,43 @@ class MainWindow(QtWidgets.QMainWindow):
         self.prompt.clear()
         self.add_user(text)
         store.add_message(self.thread_id, "user", text)
+        self.messages.append({"role": "user", "text": text})
+        self._spawn_worker()
 
+    def _spawn_worker(self):
         self._pending = []
+        self._stream_label = None
         self.send_btn.setEnabled(False)
-        self.send_btn.setText("Working…")
-        self.worker = AgentWorker(self.workdir, self.model, self.messages, text, self.ask_permission)
+        self.send_btn.setText("Thinking…")
+        self.stop_btn.setEnabled(True)
+        self.stop_btn.setText(" Stop")
+        self.stop_btn.show()
+        self.worker = AgentWorker(self.workdir, self.model, self.messages, self.ask_permission)
         self.worker.sig_assistant.connect(self._on_assistant)
         self.worker.sig_tool_end.connect(self._on_tool_end)
+        self.worker.sig_token.connect(self._on_token)
         self.worker.sig_permission.connect(self._on_permission)
         self.worker.sig_final.connect(lambda _t: self._finish())
         self.worker.sig_error.connect(self._on_error)
         self.worker.start()
 
+    def _on_token(self, frag):
+        """Stream the model's text into a live plain bubble as it arrives."""
+        if self._stream_label is None:
+            self._stream_label = wrap_label("", CONTENT_W)
+            self._stream_label.setProperty("class", "assistant")
+            self._append(self._stream_label)
+        self._stream_label.setText(self._stream_label.text() + frag)
+        self.send_btn.setText("Composing…")
+
+    def _drop_stream_label(self):
+        if self._stream_label is not None:
+            self._stream_label.deleteLater()
+            self._stream_label = None
+
     def _on_assistant(self, reply):
+        # Replace the raw streamed text with the properly rendered markdown.
+        self._drop_stream_label()
         if reply.get("text"):
             self.add_assistant(reply["text"])
             store.add_message(self.thread_id, "assistant", reply["text"])
@@ -491,6 +556,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.gauge.set_fraction(usage["input"] / config.CONTEXT_WINDOW)
         for call in reply.get("tool_calls", []):
             self._pending.append(self.add_tool(f"{call['name']}({_short(call['args'])})"))
+        if self.worker:
+            self.send_btn.setText("Thinking…")
 
     def _on_tool_end(self, payload):
         result = str(payload["result"])
@@ -510,21 +577,55 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.worker:
             self.worker.resolve_permission(allowed)
 
+    def stop(self):
+        if self.worker:
+            self.worker.cancel()
+            self.stop_btn.setEnabled(False)
+            self.stop_btn.setText(" Stopping…")
+
     def _on_error(self, msg):
+        self._drop_stream_label()
+        hot = THEMES[self.theme_name]["gauge_hot"]
         card = QtWidgets.QFrame()
         card.setProperty("class", "errorCard")
         card.setMaximumWidth(CONTENT_W)
         cv = QtWidgets.QVBoxLayout(card)
         cv.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
-        lbl = wrap_label("⚠  " + msg, CONTENT_W - 28)
-        lbl.setStyleSheet(f"color:{THEMES[self.theme_name]['gauge_hot']};")
-        cv.addWidget(lbl)
+        top = QtWidgets.QHBoxLayout()
+        ico = QtWidgets.QLabel()
+        ico.setPixmap(icons.pixmap("warn", hot, 16))
+        ico.setFixedWidth(24)
+        lbl = wrap_label(_friendly_error(msg), CONTENT_W - 44)
+        lbl.setToolTip(msg)  # raw error on hover
+        lbl.setStyleSheet(f"color:{hot};")
+        top.addWidget(ico, 0, QtCore.Qt.AlignTop)
+        top.addWidget(lbl, 1)
+        cv.addLayout(top)
+        row = QtWidgets.QHBoxLayout()
+        retry = QtWidgets.QPushButton(" Retry")
+        retry.setProperty("class", "pill")
+        retry.setIcon(icons.icon("retry", THEMES[self.theme_name]["accent"], 14))
+        retry.clicked.connect(lambda: self._retry(card))
+        row.addWidget(retry)
+        row.addStretch(1)
+        cv.addLayout(row)
         self._append(card)
         self._finish()
 
+    def _retry(self, card):
+        if self.worker is not None:
+            return
+        card.setParent(None)
+        card.deleteLater()
+        self._spawn_worker()  # messages already ends with the failed user turn
+
     def _finish(self):
+        self._drop_stream_label()
         self.send_btn.setEnabled(True)
         self.send_btn.setText("Send")
+        self.stop_btn.hide()
+        self.stop_btn.setEnabled(True)
+        self.stop_btn.setText(" Stop")
         self.worker = None
         self.refresh_threads()
 
@@ -543,3 +644,21 @@ class _PromptEdit(QtWidgets.QTextEdit):
 def _short(args):
     s = ", ".join(f"{k}={str(v)[:40]}" for k, v in (args or {}).items())
     return s[:90]
+
+
+def _friendly_error(msg):
+    """Turn a raw provider error into plain-language guidance (raw kept on hover)."""
+    m = msg.lower()
+    if any(s in m for s in ("getaddrinfo", "name resolution", "urlerror",
+                            "temporary failure", "nodename")):
+        return "Couldn't reach the model — a network/DNS problem. Check your connection and press Retry."
+    if "timed out" in m or "timeout" in m:
+        return "The model took too long to respond (network timeout). Press Retry."
+    if any(s in m for s in ("connection reset", "connection refused",
+                            "connection aborted", "ssl")):
+        return "The connection dropped mid-request. Check your internet and press Retry."
+    if any(s in m for s in ("429", "rate", "resource_exhausted", "quota", "credit")):
+        return "Rate-limited or out of quota (the free tier is limited). Wait a moment and press Retry."
+    if "http 5" in m:
+        return "The model service had a temporary server error. Press Retry."
+    return msg

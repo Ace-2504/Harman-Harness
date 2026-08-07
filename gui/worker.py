@@ -1,34 +1,40 @@
 """Background worker: runs the Ace harness off the UI thread.
 
-ace.Harness.run() blocks and makes network calls, so it runs on a QThread and
-re-emits loop events as Qt signals. The two prompt modes map onto ace.Policy:
-Auto -> yolo, Ask -> safe with a UI approver that blocks the worker until answered.
+Runs the loop on a QThread and re-emits its events as Qt signals. It also streams
+the model's text as it arrives (via the OpenRouter provider's on_progress hook →
+sig_token) and supports cooperative cancellation at each turn boundary (Stop).
 """
 
 import threading
 
 from PySide6 import QtCore
 
-from ace import Harness, Policy
+from ace import Harness, Policy, context, openrouter
+from ace.loop import run_loop
 from . import config
 
 
+class _Cancelled(Exception):
+    pass
+
+
 class AgentWorker(QtCore.QThread):
-    sig_assistant = QtCore.Signal(object)   # the reply dict (text, tool_calls, usage)
+    sig_assistant = QtCore.Signal(object)   # reply dict (text, tool_calls, usage)
     sig_tool_end = QtCore.Signal(object)    # {"call":..., "result":...}
+    sig_token = QtCore.Signal(str)          # a streamed text fragment
     sig_final = QtCore.Signal(str)
     sig_error = QtCore.Signal(str)
     sig_permission = QtCore.Signal(object, str)
 
-    def __init__(self, workdir, model, messages, task, ask_permission):
+    def __init__(self, workdir, model, messages, ask_permission):
         super().__init__()
         self.workdir = workdir
         self.model = model
-        self.messages = messages
-        self.task = task
+        self.messages = messages          # already includes the pending user turn
         self.ask_permission = ask_permission
         self._perm_event = threading.Event()
         self._perm_result = False
+        self._cancel = False
 
     def _approve(self, call, reason):
         self._perm_event.clear()
@@ -38,6 +44,11 @@ class AgentWorker(QtCore.QThread):
 
     def resolve_permission(self, allowed):
         self._perm_result = bool(allowed)
+        self._perm_event.set()
+
+    def cancel(self):
+        self._cancel = True
+        self._perm_result = False
         self._perm_event.set()
 
     def run(self):
@@ -50,13 +61,28 @@ class AgentWorker(QtCore.QThread):
             elif kind == "tool_end":
                 self.sig_tool_end.emit(payload)
 
+        def on_progress(info):
+            if info.get("kind") == "text" and info.get("text"):
+                self.sig_token.emit(info["text"])
+
+        def before_turn(messages):
+            if self._cancel:
+                raise _Cancelled()
+            return context.compact(self.model, messages, config.COMPACT_BUDGET_TOKENS)
+
+        openrouter.on_progress = on_progress
         try:
-            # persist=False: the GUI's SQLite is the record; no .ace session files.
             h = Harness(workdir=self.workdir, model=self.model, policy=policy,
                         on_event=on_event, budget_tokens=config.COMPACT_BUDGET_TOKENS,
                         persist=False)
-            h.messages = self.messages          # share the in-memory conversation
-            final = h.run(self.task)            # appends the user turn, runs the loop
+            h.messages = self.messages
+            final = run_loop(self.model, h.system, self.messages, h.tools,
+                             on_event, policy.check, max_turns=h.max_turns,
+                             before_turn=before_turn)
             self.sig_final.emit(final)
+        except _Cancelled:
+            self.sig_final.emit("Stopped.")
         except Exception as e:
             self.sig_error.emit(f"{type(e).__name__}: {e}")
+        finally:
+            openrouter.on_progress = None

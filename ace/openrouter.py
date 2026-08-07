@@ -140,7 +140,7 @@ def _stream(body, key, retries=5):
                         delta = choice.get("delta") or {}
                         if delta.get("content"):
                             text += delta["content"]
-                            _progress("text", None, len(delta["content"]))
+                            _progress("text", None, len(delta["content"]), delta["content"])
                         for tc in delta.get("tool_calls") or []:
                             slot = calls.setdefault(tc.get("index", 0),
                                                     {"id": None, "name": "", "arguments": ""})
@@ -168,9 +168,9 @@ def _stream(body, key, retries=5):
             raise
 
 
-def _progress(kind, name, nbytes):
+def _progress(kind, name, nbytes, text=None):
     if on_progress:
-        on_progress({"kind": kind, "name": name, "bytes": nbytes})
+        on_progress({"kind": kind, "name": name, "bytes": nbytes, "text": text})
 
 
 def _post(path, body, key, retries=5, timeout=600):

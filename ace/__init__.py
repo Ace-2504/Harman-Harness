@@ -1,6 +1,11 @@
-"""Ace — a minimal agent harness.
+"""Ace — a minimal agent harness, composed.
 
-Day 1: this package is intentionally empty. Day 4 fills it so that
-``python3 -m ace`` runs the harness from the repo root. Until then the
-building blocks live in sibling modules (provider.py, loop.py, ...).
+Day 4 fills this package's public surface: construct a Harness over a working
+directory and call .run(task), or .resume() a prior session first.
 """
+
+from .harness import Harness
+from .security import Policy
+from .tools import Tool, tool
+
+__all__ = ["Harness", "Policy", "Tool", "tool"]

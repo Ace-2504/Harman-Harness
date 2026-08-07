@@ -364,12 +364,6 @@ class MainWindow(QtWidgets.QMainWindow):
         # Starter prompts: click to load one into the composer (teaches by example).
         for item in config.SUGGESTIONS:
             gv.addWidget(self._suggestion_card(item), 0, QtCore.Qt.AlignHCenter)
-        # A 'Continue' row, populated from the most recent thread in _show_greeting.
-        self.resume_row = QtWidgets.QWidget()
-        rr = QtWidgets.QHBoxLayout(self.resume_row)
-        rr.setContentsMargins(0, SPACE["sm"], 0, 0)
-        rr.setAlignment(QtCore.Qt.AlignHCenter)
-        gv.addWidget(self.resume_row, 0, QtCore.Qt.AlignHCenter)
         gv.addStretch(4)
         self.stack.addWidget(greet)
         self.chat = QtWidgets.QScrollArea(objectName="Chat")
@@ -545,22 +539,6 @@ class MainWindow(QtWidgets.QMainWindow):
     def _show_greeting(self):
         self.stack.setCurrentIndex(0)
         self.title.setText("")
-        # Rebuild the 'Continue' row from the latest thread (may have changed).
-        rr = self.resume_row.layout()
-        while rr.count():
-            w = rr.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        recent = store.recent_threads(1)
-        if recent:
-            th = recent[0]
-            btn = QtWidgets.QPushButton("  Continue “%s”" % th["title"])
-            btn.setProperty("class", "pill")
-            btn.setCursor(QtCore.Qt.PointingHandCursor)
-            btn.setIcon(icons.icon("spark", THEMES[self.theme_name]["accent"], 14))
-            btn.clicked.connect(lambda _=False, tid=th["id"]: self.load_thread(tid))
-            rr.addWidget(btn)
-        self.resume_row.setVisible(bool(recent))
 
     # ---------- chat rendering ----------
     def _clear_chat(self):

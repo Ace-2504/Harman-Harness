@@ -16,11 +16,54 @@ Design rules:
 import argparse
 import sys
 
+import os
+
 from . import provider
 from .harness import Harness
 from .security import Policy
 
 BOLD, DIM, RESET = "\033[1m", "\033[2m", "\033[0m"
+
+_stream_bytes = {"n": 0}
+
+
+def _load_env_local():
+    """Load KEY=VALUE lines from .env.local (cwd and repo root) into the env."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for base in (os.getcwd(), repo_root):
+        path = os.path.join(base, ".env.local")
+        if not os.path.exists(path):
+            continue
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def _wire_provider():
+    """Swap in OpenRouter when OPENROUTER_API_KEY is set; return the active name.
+
+    Every caller looks provider.complete up on the module at call time, so this
+    one rebinding redirects the loop, the compactor, and the sub-agents at once.
+    """
+    if os.environ.get("OPENROUTER_API_KEY"):
+        from . import openrouter
+        openrouter.set_key(os.environ["OPENROUTER_API_KEY"])
+        openrouter.on_progress = _on_stream
+        provider.complete = openrouter.complete           # the one-line provider swap
+        os.environ.setdefault("ACE_MODEL", openrouter.DEFAULT_MODEL)
+        return "openrouter"
+    return "gemini"
+
+
+def _on_stream(info):
+    """Live byte counter while a reply streams in, so a long write never looks hung."""
+    _stream_bytes["n"] += info["bytes"]
+    label = (f"composing {info['name']}" if info["kind"] == "tool" and info["name"]
+             else "composing tool args" if info["kind"] == "tool" else "reply")
+    sys.stderr.write(f"\r  {DIM}… {label} ({_stream_bytes['n']}b){RESET}      ")
+    sys.stderr.flush()
 
 
 def _clip(text, n=110):
@@ -35,6 +78,10 @@ def _fmt_args(args):
 def _printer(kind, payload):
     """Render loop events: assistant text plain, tool calls + dimmed first result."""
     if kind == "assistant":
+        if _stream_bytes["n"]:  # clear the live streaming line before printing the turn
+            sys.stderr.write("\r" + " " * 60 + "\r")
+            sys.stderr.flush()
+            _stream_bytes["n"] = 0
         for call in payload["tool_calls"]:
             print(f"  {BOLD}{call['name']}{RESET}({_clip(_fmt_args(call['args']), 120)})")
         if payload["text"]:
@@ -64,6 +111,9 @@ def main(argv=None):
     ap.add_argument("--max-turns", type=int, default=120)
     args = ap.parse_args(argv)
 
+    _load_env_local()          # keys from .env.local (Gemini and/or OpenRouter)
+    active = _wire_provider()  # swap to OpenRouter when its key is present
+
     headless = bool(args.prompt)
     mode = args.mode or ("yolo" if headless else "safe")
     harness = Harness(workdir=args.workdir, model=args.model,
@@ -76,7 +126,7 @@ def main(argv=None):
         harness.run(args.prompt)
         return 0
 
-    print(f"ace · model={harness.model} · mode={mode} · jail={harness.workdir}")
+    print(f"ace · provider={active} · model={harness.model} · mode={mode} · jail={harness.workdir}")
     print("Type a task. Ctrl-D to exit.")
     while True:
         try:

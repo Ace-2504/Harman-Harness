@@ -95,6 +95,7 @@ QLabel#GreetSub {{ color: {t['text_dim']}; font-size: {size+1}pt; }}
 QScrollArea#Chat, QWidget#ChatInner {{ background: {t['bg']}; border: none; }}
 QLabel.bubbleUser {{ background: {t['user_bubble']}; border-radius: {RADIUS['lg']}px; padding: {s['md']}px {s['lg']}px; }}
 QLabel.assistant {{ padding: {s['xs']}px 2px; }}
+QTextBrowser.msg {{ background: transparent; border: none; color: {t['text']}; padding: {s['xs']}px 0; }}
 QFrame.toolCard {{ background: {t['panel']}; border: 1px solid {t['border']}; border-radius: {RADIUS['md']}px; }}
 QPushButton.toolHead {{ background: transparent; border: none; text-align: left; padding: 0; color: {t['accent']}; font-weight: 600; }}
 QPushButton.toolHead:hover {{ color: {t['accent_2']}; }}

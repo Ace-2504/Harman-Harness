@@ -38,6 +38,36 @@ def wrap_label(text, max_width):
     return lbl
 
 
+class MarkdownView(QtWidgets.QTextBrowser):
+    """Renders assistant markdown (tables, code, bold, lists) and auto-sizes to it.
+
+    A read-only browser rather than a QLabel, because QLabel does not render
+    GitHub tables or fenced code blocks. Height is fixed to the document's height
+    so it flows inline in the chat; a too-wide table scrolls inside the bubble.
+    """
+
+    def __init__(self, text, max_width):
+        super().__init__()
+        self.setProperty("class", "msg")
+        self.setOpenExternalLinks(True)
+        self.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.setMaximumWidth(max_width)
+        self._maxw = max_width
+        self.setMarkdown(text)
+        self._fit()
+
+    def _fit(self):
+        w = self.viewport().width() or self._maxw
+        self.document().setTextWidth(w)
+        self.setFixedHeight(int(self.document().size().height()) + 8)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+
 class ContextGauge(QtWidgets.QWidget):
     """A donut showing how full the model's context is, band-coloured."""
 
@@ -376,9 +406,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._append(holder)
 
     def add_assistant(self, text):
-        lbl = wrap_label(text, CONTENT_W)
-        lbl.setProperty("class", "assistant")
-        self._append(lbl)
+        self._append(MarkdownView(text, CONTENT_W))
 
     def add_tool(self, title):
         card = ToolCard(title)

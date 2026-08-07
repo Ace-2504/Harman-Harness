@@ -79,7 +79,7 @@ def qss(t):
 QWidget#Root, QMainWindow {{ background: {t['bg']}; }}
 
 QFrame#Sidebar {{ background: {t['sidebar']}; border-right: 1px solid {t['border']}; }}
-QLabel#Brand {{ font-size: {size+2}pt; font-weight: 700; letter-spacing: 0.5px; }}
+QLabel#Brand {{ font-size: {size+4}pt; font-weight: 700; letter-spacing: 0.5px; }}
 QLineEdit#Search {{
     background: {t['panel']}; border: 1px solid {t['border']};
     border-radius: {RADIUS['md']}px; padding: {s['sm']}px {s['md']}px;
@@ -100,15 +100,15 @@ QPushButton#Account:hover {{ background: {t['panel']}; }}
 QFrame#TopBar {{ background: {t['bg']}; border-bottom: 1px solid {t['border']}; }}
 QLabel#Title {{ color: {t['text_dim']}; }}
 
-QLabel#GreetTitle {{ font-size: {size+13}pt; font-weight: 700; }}
-QLabel#GreetSub {{ color: {t['text_dim']}; font-size: {size+1}pt; }}
+QLabel#GreetTitle {{ font-size: {size+13}pt; font-weight: 700; letter-spacing: 0.3px; }}
+QLabel#GreetSub {{ color: {t['text_dim']}; font-size: {size+2}pt; }}
 
 QScrollArea#Chat, QWidget#ChatInner {{ background: {t['bg']}; border: none; }}
 QLabel.bubbleUser {{ background: {t['user_bubble']}; border-radius: {RADIUS['lg']}px; padding: {s['md']}px {s['lg']}px; }}
 QLabel.assistant {{ padding: {s['xs']}px 2px; }}
 QTextBrowser.msg {{ background: transparent; border: none; color: {t['text']}; padding: {s['xs']}px 0; }}
 QFrame.toolCard {{ background: {t['panel']}; border: 1px solid {t['border']}; border-radius: {RADIUS['md']}px; }}
-QPushButton.toolHead {{ background: transparent; border: none; text-align: left; padding: 0; color: {t['accent']}; font-weight: 600; }}
+QPushButton.toolHead {{ background: transparent; border: none; text-align: left; padding: 0; color: {t['accent']}; font-weight: 600; font-size: {size+1}pt; }}
 QPushButton.toolHead:hover {{ color: {t['accent_2']}; }}
 QLabel.toolBody {{ color: {t['text_dim']}; }}
 QFrame.errorCard {{ background: {t['panel']}; border: 1px solid {t['gauge_hot']}; border-radius: {RADIUS['md']}px; }}
@@ -136,6 +136,10 @@ QPushButton#Send {{
 }}
 QPushButton#Send:hover {{ background: {t['accent_hi']}; }}
 QPushButton#Send:disabled {{ background: {t['border']}; color: {t['text_dim']}; }}
+/* Press feedback (part of the motion vocabulary) */
+QPushButton.pill:pressed, QPushButton.iconbtn:pressed {{ background: {t['panel_alt']}; }}
+QPushButton.seg:pressed {{ background: {t['accent_hi']}; color: {t['on_accent']}; }}
+QPushButton#Send:pressed {{ background: {t['accent_hi']}; }}
 
 /* Focus: a single visible accent ring on every interactive control */
 QLineEdit:focus, QTextEdit:focus, QComboBox:focus,

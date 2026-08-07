@@ -63,6 +63,11 @@ class MarkdownView(QtWidgets.QTextBrowser):
         self.document().setTextWidth(w)
         self.setFixedHeight(int(self.document().size().height()) + 8)
 
+    def set_text_live(self, text):
+        """Re-render markdown in place as it streams (no end-of-turn snap)."""
+        self.setMarkdown(text)
+        self._fit()
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._fit()
@@ -82,10 +87,24 @@ class ContextGauge(QtWidgets.QWidget):
         self._pal = pal
         self.update()
 
-    def set_fraction(self, f):
-        self._frac = max(0.0, min(1.0, f))
-        self.setToolTip(f"Context used: {int(self._frac * 100)}%")
+    def _get_frac(self):
+        return self._frac
+
+    def _set_frac(self, v):
+        self._frac = v
         self.update()
+
+    frac = QtCore.Property(float, _get_frac, _set_frac)
+
+    def set_fraction(self, f):
+        target = max(0.0, min(1.0, f))
+        self.setToolTip(f"Context used: {int(target * 100)}%")
+        self._anim = QtCore.QPropertyAnimation(self, b"frac")
+        self._anim.setDuration(MOTION["slow"])
+        self._anim.setStartValue(self._frac)
+        self._anim.setEndValue(target)
+        self._anim.setEasingCurve(QtCore.QEasingCurve.OutCubic)
+        self._anim.start()
 
     def paintEvent(self, _e):
         p = QtGui.QPainter(self)
@@ -127,7 +146,17 @@ class ToolCard(QtWidgets.QFrame):
         v.addWidget(self.body)
 
     def _toggle(self):
-        self.body.setVisible(not self.body.isVisible())
+        show = not self.body.isVisible()
+        self.body.setVisible(show)
+        if show:  # fade the body in — consistent with the app's reveal motion
+            eff = QtWidgets.QGraphicsOpacityEffect(self.body)
+            self.body.setGraphicsEffect(eff)
+            self._anim = QtCore.QPropertyAnimation(eff, b"opacity")
+            self._anim.setDuration(MOTION["fast"])
+            self._anim.setStartValue(0.0)
+            self._anim.setEndValue(1.0)
+            self._anim.finished.connect(lambda: self.body.setGraphicsEffect(None))
+            self._anim.start()
         self._retitle()
 
     def _retitle(self, hint=""):
@@ -160,9 +189,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker = None
         self._pending = []
         self._stick = True
-        self._stream_label = None
+        self._stream_view = None
+        self._stream_text = ""
         self._last_task = None
         self._anims = []
+        self._stream_timer = QtCore.QTimer(self)
+        self._stream_timer.setSingleShot(True)
+        self._stream_timer.setInterval(60)
+        self._stream_timer.timeout.connect(self._flush_stream)
 
         self.setWindowTitle(config.BRAND)
         self.resize(1180, 800)
@@ -368,10 +402,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.threads.clear()
         pal = THEMES[self.theme_name]
         for workdir, rows in grouped.items():
-            head = QtWidgets.QListWidgetItem(os.path.basename(workdir.rstrip("/\\")) or workdir)
+            label = (os.path.basename(workdir.rstrip("/\\")) or workdir).upper()
+            head = QtWidgets.QListWidgetItem(label)
             head.setFlags(QtCore.Qt.NoItemFlags)
             f = head.font()
-            f.setPointSize(config.FONT_SIZE - 1)
+            f.setPointSize(config.FONT_SIZE - 2)   # metadata role
+            f.setWeight(QtGui.QFont.DemiBold)
+            f.setLetterSpacing(QtGui.QFont.PercentageSpacing, 108)
             head.setFont(f)
             head.setForeground(QtGui.QColor(pal["text_dim"]))
             self.threads.addItem(head)
@@ -516,7 +553,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _spawn_worker(self):
         self._pending = []
-        self._stream_label = None
+        self._stream_view = None
+        self._stream_text = ""
         self.send_btn.setEnabled(False)
         self.send_btn.setText("Thinking…")
         self.stop_btn.setEnabled(True)
@@ -532,25 +570,39 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker.start()
 
     def _on_token(self, frag):
-        """Stream the model's text into a live plain bubble as it arrives."""
-        if self._stream_label is None:
-            self._stream_label = wrap_label("", CONTENT_W)
-            self._stream_label.setProperty("class", "assistant")
-            self._append(self._stream_label)
-        self._stream_label.setText(self._stream_label.text() + frag)
+        """Stream the reply into a live MarkdownView (renders markdown as it types)."""
+        self._stream_text += frag
+        if self._stream_view is None:
+            self._stream_view = MarkdownView("", CONTENT_W)
+            self._append(self._stream_view)
+        if not self._stream_timer.isActive():
+            self._stream_timer.start()          # coalesce re-renders to ~60ms
         self.send_btn.setText("Composing…")
 
-    def _drop_stream_label(self):
-        if self._stream_label is not None:
-            self._stream_label.deleteLater()
-            self._stream_label = None
+    def _flush_stream(self):
+        if self._stream_view is not None:
+            self._stream_view.set_text_live(self._stream_text)
+
+    def _finalize_stream(self, text=None):
+        """Turn the streaming view into the final message in place — no snap."""
+        self._stream_timer.stop()
+        if self._stream_view is not None:
+            final = text if text is not None else self._stream_text
+            if final:
+                self._stream_view.set_text_live(final)
+            else:
+                self._stream_view.deleteLater()  # nothing streamed (e.g. tool-only turn)
+            self._stream_view = None
+        self._stream_text = ""
 
     def _on_assistant(self, reply):
-        # Replace the raw streamed text with the properly rendered markdown.
-        self._drop_stream_label()
-        if reply.get("text"):
-            self.add_assistant(reply["text"])
-            store.add_message(self.thread_id, "assistant", reply["text"])
+        text = reply.get("text") or ""
+        if self._stream_view is not None:
+            self._finalize_stream(text)
+        elif text:
+            self.add_assistant(text)
+        if text:
+            store.add_message(self.thread_id, "assistant", text)
         usage = reply.get("usage") or {}
         if usage.get("input"):
             self.gauge.set_fraction(usage["input"] / config.CONTEXT_WINDOW)
@@ -584,7 +636,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.stop_btn.setText(" Stopping…")
 
     def _on_error(self, msg):
-        self._drop_stream_label()
+        self._finalize_stream()   # keep whatever streamed so far, rendered
         hot = THEMES[self.theme_name]["gauge_hot"]
         card = QtWidgets.QFrame()
         card.setProperty("class", "errorCard")
@@ -620,7 +672,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._spawn_worker()  # messages already ends with the failed user turn
 
     def _finish(self):
-        self._drop_stream_label()
+        self._finalize_stream()
         self.send_btn.setEnabled(True)
         self.send_btn.setText("Send")
         self.stop_btn.hide()

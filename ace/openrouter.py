@@ -28,10 +28,19 @@ DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
 _KEY = {"value": None}
 
 # Optional live-progress hook, set by the app layer. Called with
-# {"kind": "text"|"tool", "name": str|None, "bytes": int} as the response streams
-# in, so a model spending 90s writing a large write_file call is not mistaken for
-# a hang.
+# {"kind": "text"|"tool", "name": str|None, "bytes": int, "text": str|None} as the
+# response streams in, so a model spending 90s writing a large write_file call is
+# not mistaken for a hang.
 on_progress = None
+
+# Optional cancel hook, set by the app layer: a callable returning True to abort a
+# stream mid-request (a Stop button that stops the in-flight call, not just the
+# next turn). When it fires, _stream raises Cancelled.
+cancel_check = None
+
+
+class Cancelled(Exception):
+    """Raised inside a stream when cancel_check() asks to abort the request."""
 
 
 def set_key(key):
@@ -124,6 +133,9 @@ def _stream(body, key, retries=5):
         try:
             with urllib.request.urlopen(req, timeout=600) as resp:
                 for raw in resp:
+                    # Abort the in-flight request the instant Stop is pressed.
+                    if cancel_check and cancel_check():
+                        raise Cancelled()
                     line = raw.decode("utf-8", "replace").strip()
                     if not line.startswith("data:"):
                         continue

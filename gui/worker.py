@@ -71,6 +71,7 @@ class AgentWorker(QtCore.QThread):
             return context.compact(self.model, messages, config.COMPACT_BUDGET_TOKENS)
 
         openrouter.on_progress = on_progress
+        openrouter.cancel_check = lambda: self._cancel   # stop the in-flight request
         try:
             h = Harness(workdir=self.workdir, model=self.model, policy=policy,
                         on_event=on_event, budget_tokens=config.COMPACT_BUDGET_TOKENS,
@@ -80,9 +81,10 @@ class AgentWorker(QtCore.QThread):
                              on_event, policy.check, max_turns=h.max_turns,
                              before_turn=before_turn)
             self.sig_final.emit(final)
-        except _Cancelled:
+        except (_Cancelled, openrouter.Cancelled):
             self.sig_final.emit("Stopped.")
         except Exception as e:
             self.sig_error.emit(f"{type(e).__name__}: {e}")
         finally:
             openrouter.on_progress = None
+            openrouter.cancel_check = None

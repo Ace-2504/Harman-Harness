@@ -22,7 +22,7 @@ from . import config, icons, store
 from .theme import THEMES, SPACE, RADIUS, MOTION, gauge_color, qss
 from .worker import AgentWorker
 
-CONTENT_W = 720
+CONTENT_W = 980   # max width of an assistant message / tool card (was 720)
 
 
 def wrap_label(text, max_width):
@@ -249,7 +249,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._stream_timer.timeout.connect(self._flush_stream)
 
         self.setWindowTitle(config.BRAND)
-        self.resize(1180, 800)
+        self.resize(1320, 880)
+        self.setMinimumSize(960, 640)
         self._apply_app_font()
         self._build_ui()
         self.apply_theme()
